@@ -1,0 +1,8 @@
+build/
+*.svg
+!assets/*.svg
+*.ppm
+*.png
+.DS_Store
+.vscode/
+.idea/
