@@ -7,11 +7,14 @@
 
 namespace cunest {
 
-std::vector<Polygon> make_kit_cnc_brackets();
-std::vector<Polygon> make_kit_crystallography();
-std::vector<Polygon> make_kit_workshop_dense();
+struct SvgLoadOptions {
+    float flatten_tolerance = 0.0f;
+    float simplify_tolerance = 0.0f;
+};
 
-std::vector<Polygon> load_polygons_from_svg(const std::string& path);
+std::vector<Polygon> load_polygons_from_svg(const std::string& path, const SvgLoadOptions& opts = {});
+
+float fit_scale_to_sheet(const std::vector<Polygon>& polys, int sheet_w, int sheet_h, double target_fill);
 
 bool export_packed_svg(
     const std::string& path,

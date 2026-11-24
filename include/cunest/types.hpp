@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -11,6 +12,8 @@ struct Vec2 {
     float y = 0.0f;
 };
 
+using Ring = std::vector<Vec2>;
+
 struct ColorRGB {
     uint8_t r = 180;
     uint8_t g = 180;
@@ -20,8 +23,10 @@ struct ColorRGB {
 struct Polygon {
     int id = 0;
     std::string name;
-    std::vector<Vec2> vertices;
+    Ring vertices;
     ColorRGB color;
+    std::vector<Ring> holes;
+    std::vector<float> rotations_deg;
 };
 
 struct Bitboard {
@@ -72,12 +77,14 @@ struct PartVariant {
     float offset_x = 0.0f;
     float offset_y = 0.0f;
     Bitboard mask;
-    std::vector<Vec2> rotated_vertices;
+    Ring rotated_vertices;
+    std::vector<Ring> rotated_holes;
 };
 
 struct PreparedPart {
     int part_index = 0;
     int area_cells = 0;
+    double area_exact = 0.0;
     std::vector<PartVariant> variants;
 };
 
@@ -87,17 +94,24 @@ struct Placement {
     int x = 0;
     int y = 0;
     bool placed = false;
+    double fx = 0.0;
+    double fy = 0.0;
 };
 
 struct SolveStats {
     double utilization = 0.0;
     double full_sheet_utilization = 0.0;
+    double exact_utilization = 0.0;
+    double exact_length = 0.0;
     int placed_count = 0;
     int total_parts = 0;
     int used_width = 0;
     int overlap_cells = 0;
+    int64_t energy = 0;
     uint64_t evals_total = 0;
+    uint64_t decodes_total = 0;
     double evals_per_sec = 0.0;
+    double decodes_per_sec = 0.0;
     uint64_t iterations = 0;
     double elapsed_ms = 0.0;
     std::string backend = "CPU-MT";

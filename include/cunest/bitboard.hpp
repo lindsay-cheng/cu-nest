@@ -7,6 +7,12 @@
 
 namespace cunest {
 
+double polygon_area(const Polygon& poly);
+
+Bitboard rasterize_rings(const std::vector<const Ring*>& rings, int w, int h);
+
+Bitboard dilate_disk(const Bitboard& src, int radius);
+
 PartVariant rasterize_polygon(const Polygon& poly, int rot_idx, float angle_rad, float scale, int kerf_cells);
 
 std::vector<PreparedPart> prepare_parts(const std::vector<Polygon>& polys, int num_rotations, float scale, int kerf_cells);
