@@ -431,6 +431,7 @@ struct AppArgs {
     double seconds = 3.0;
     bool defects = false;
     bool cuda = false;
+    bool scripted_brush = false;
 };
 
 AppArgs parse_args(int argc, char** argv) {
@@ -447,6 +448,8 @@ AppArgs parse_args(int argc, char** argv) {
             a.seconds = std::atof(next().c_str());
         } else if (arg == "--defects") {
             a.defects = true;
+        } else if (arg == "--brush") {
+            a.scripted_brush = true;
         } else if (arg == "--cuda") {
             a.cuda = true;
         } else {
@@ -514,6 +517,9 @@ int main(int argc, char** argv) {
         }
     }
     const auto app_start = std::chrono::steady_clock::now();
+    std::vector<double> frame_ms;
+    auto last_frame = app_start;
+    uint64_t frame_index = 0;
 
     std::atomic<bool> running{true};
     std::atomic<bool> paused{false};
@@ -577,7 +583,7 @@ int main(int argc, char** argv) {
                     install(st, p, "LOADED " + p->name + " (" + std::to_string(p->polys.size()) + " PARTS)");
                 } else {
                     std::lock_guard<std::mutex> lock(st.mtx);
-                    st.status = "DROP FAILED - NO CLOSED SHAPES";
+                    st.status = "DROP FAILED: NO CLOSED SHAPES";
                 }
             } else if (ev.type == SDL_KEYDOWN) {
                 const SDL_Keycode key = ev.key.keysym.sym;
@@ -622,7 +628,7 @@ int main(int argc, char** argv) {
                         if (!ok) {
                             st.status = "EXPORT FAILED";
                         } else if (g.clean()) {
-                            st.status = "EXPORTED PACKED_OUTPUT.SVG - 0 OVERLAPS VERIFIED";
+                            st.status = "EXPORTED PACKED_OUTPUT.SVG, 0 OVERLAPS VERIFIED";
                         } else {
                             st.status = "EXPORTED WITH " + std::to_string(g.overlapping_pairs + g.defect_hits) + " CONFLICTS";
                         }
@@ -718,21 +724,29 @@ int main(int argc, char** argv) {
         dst.x = (out_w - dst.w) / 2;
         dst.y = top_bar + pad + (avail_h - dst.h) / 2;
 
-        if (painting || erasing) {
+        ++frame_index;
+        const bool scripted = args.scripted_brush;
+        if (painting || erasing || scripted) {
             int mx = 0;
             int my = 0;
             SDL_GetMouseState(&mx, &my);
-            const int px = static_cast<int>(mx * dpi);
-            const int py = static_cast<int>(my * dpi);
+            int px = static_cast<int>(mx * dpi);
+            int py = static_cast<int>(my * dpi);
+            const bool paint_now = scripted ? (frame_index / 90) % 2 == 0 : painting;
+            if (scripted) {
+                const double t = static_cast<double>(frame_index) * 0.05;
+                px = dst.x + static_cast<int>((0.5 + 0.4 * std::sin(t)) * dst.w);
+                py = dst.y + static_cast<int>((0.5 + 0.4 * std::cos(t * 1.3)) * dst.h);
+            }
             if (px >= dst.x && py >= dst.y && px < dst.x + dst.w && py < dst.y + dst.h) {
                 const int sx = (px - dst.x) * sw / dst.w;
                 const int sy = (py - dst.y) * sh / dst.h;
                 const int radius = std::max(4, sh / 18);
                 std::lock_guard<std::mutex> lock(st.mtx);
                 if (st.problem == prob) {
-                    paint_circle(st.defects, sx, sy, radius, painting);
+                    paint_circle(st.defects, sx, sy, radius, paint_now);
                     st.defect_gen++;
-                    st.status = painting ? "DEFECT PAINTED - REPACKING" : "DEFECT ERASED - REPACKING";
+                    st.status = paint_now ? "DEFECT PAINTED, REPACKING" : "DEFECT ERASED, REPACKING";
                 }
             }
         }
@@ -825,6 +839,9 @@ int main(int argc, char** argv) {
             fy += row_h_foot;
         }
 
+        const auto now = std::chrono::steady_clock::now();
+        frame_ms.push_back(std::chrono::duration<double, std::milli>(now - last_frame).count());
+        last_frame = now;
         if (!args.snapshot.empty() &&
             std::chrono::duration<double>(std::chrono::steady_clock::now() - app_start).count() >= args.seconds) {
             SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, out_w, out_h, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -833,6 +850,18 @@ int main(int argc, char** argv) {
             }
             SDL_FreeSurface(surf);
             running.store(false);
+            if (frame_ms.size() > 10) {
+                std::vector<double> f(frame_ms.begin() + 5, frame_ms.end());
+                double sum_ms = 0.0;
+                for (double v : f) {
+                    sum_ms += v;
+                }
+                std::sort(f.begin(), f.end());
+                const double p99 = f[static_cast<size_t>(0.99 * static_cast<double>(f.size() - 1))];
+                std::printf("frames %zu  avg %.2f ms (%.1f fps)  p99 %.2f ms  max %.2f ms  window %dx%d px\n",
+                            f.size(), sum_ms / static_cast<double>(f.size()), 1000.0 * static_cast<double>(f.size()) / sum_ms, p99,
+                            f.back(), out_w, out_h);
+            }
         }
         SDL_RenderPresent(ren);
     }

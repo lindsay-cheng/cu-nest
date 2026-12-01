@@ -83,15 +83,43 @@ Batch decode throughput on the same machine (`cunest_bench scaling --epochs 256`
 | 768x256 | 144 | 13.711 | 73 | 424M |
 | 1024x256 | 144 | 25.435 | 39 | 352M |
 
-### CUDA status
+### Measured results (Tesla T4, Colab)
 
-The CUDA engine has not yet been run on NVIDIA hardware from this repository, so no GPU speedup is claimed here. What has been verified:
+Tesla T4 (`sm_75`, 15 GB), driver 580.82.07, nvcc 13.0.88 with GCC 13.3.0, built by `CUDA_ARCH=75 scripts/cuda_bench.sh` with no compiler warnings. The CPU reference is the same build's CPU-MT engine (`-march=native`, AVX2 and AVX-512) on the 2 vCPU Xeon @ 2.00GHz that Colab pairs with the T4, so the speedups below are against that host, not against a desktop CPU. `cunest_test` passed all 15,989,958 checks on this machine, including bit exact CUDA vs CPU parity of batch decode and of the full parallel tempering state, and every benchmark case below reports exact parity.
 
-- `src/engine_cuda.cu` compiles for `sm_75` (device and host passes, `-Wall -Wextra -Wpedantic -Wshadow`, no warnings) with clang's NVPTX backend against the CUDA runtime API.
-- The kernels were executed on the host under a SIMT emulator (one OS thread per CUDA thread, real barriers for `__syncthreads`, a lane exchange for `__shfl_xor_sync`) and the full `cunest_test` suite passed, including bit exact parity of batch decode energies, placements and eval counts and of the complete parallel tempering state against the CPU engine.
+Identical batch decode workload (`cunest_bench scaling`, 1024 layouts per case, same orders on both backends):
 
-To get real speedup numbers, run `scripts/cuda_bench.sh` on a GTX 1660, L4 or A100. The `scaling` mode prints the CUDA speedup and an `exact` parity column per case, and the test suite fails if the GPU disagrees with the CPU anywhere.
+| sheet | parts | CPU ms / layout | T4 ms / layout | T4 evals/s | speedup | parity |
+|---|---|---|---|---|---|---|
+| 256x128 | 24 | 2.606 | 0.194 | 925M | 13.45x | exact |
+| 384x224 | 36 | 11.912 | 0.591 | 1078M | 20.17x | exact |
+| 512x224 | 72 | 31.673 | 1.566 | 1188M | 20.22x | exact |
+| 768x256 | 144 | 83.686 | 7.397 | 806M | 11.31x | exact |
+| 1024x256 | 144 | 144.144 | 23.569 | 383M | 6.12x | exact |
 
+Throughput falls off on the two largest sheets, where the sheet bitboard alone takes 24 KB and 32 KB of the T4's 64 KB of shared memory per SM, which limits how many chains each SM keeps resident.
+
+Full parallel tempering (`cunest_bench esicup`, 16 islands x 8 replicas x 40 epochs). Both backends finish with the same best energy, the same layout and 0 overlaps on all 13 instances:
+
+| instance | parts | cells % | compact % | CPU s | T4 s | T4 evals/s | speedup |
+|---|---|---|---|---|---|---|---|
+| albano | 24 | 86.29 | 83.73 | 99.14 | 3.55 | 2.49B | 27.90x |
+| blaz1 | 28 | 79.03 | 76.70 | 86.04 | 5.74 | 0.69B | 14.98x |
+| dagli | 30 | 84.59 | 82.68 | 87.48 | 4.98 | 1.28B | 17.56x |
+| fu | 12 | 88.32 | 86.35 | 49.12 | 3.38 | 0.60B | 14.52x |
+| jakobs1 | 25 | 85.34 | 81.65 | 37.49 | 1.90 | 1.68B | 19.73x |
+| jakobs2 | 25 | 78.79 | 72.17 | 53.53 | 2.71 | 1.43B | 19.79x |
+| mao | 20 | 83.50 | 79.59 | 58.18 | 3.55 | 1.30B | 16.37x |
+| marques | 24 | 88.75 | 85.39 | 51.06 | 2.93 | 1.94B | 17.43x |
+| shapes0 | 43 | 65.16 | 60.45 | 139.83 | 7.11 | 1.01B | 19.66x |
+| shapes1 | 43 | 69.78 | 65.13 | 130.42 | 6.26 | 1.19B | 20.82x |
+| shirts | 99 | 87.57 | 84.87 | 296.73 | 6.71 | 7.22B | 44.25x |
+| swim | 48 | 74.08 | 67.30 | 206.22 | 6.44 | 2.96B | 32.04x |
+| trousers | 64 | 88.49 | 84.76 | 226.90 | 10.61 | 2.08B | 21.38x |
+
+Built in kits (`cunest_bench kits`, 16 islands x 8 replicas x 16 epochs, with and without defects): 12.0x to 13.8x, 597M to 736M evals/s on the T4, identical best energies and 0 overlaps on every case.
+
+`scripts/cuda_bench.sh` also captures an Nsight Systems trace of a 128 chain tempering run on shirts (8 epochs x 8 steps, 764.7 ms, 6.03B evals) and an Nsight Compute report on `pt_epoch_kernel`. Before running on hardware, the kernels were also checked with clang's NVPTX backend and under a host SIMT emulator against the same test suite.
 
 ## Testing
 

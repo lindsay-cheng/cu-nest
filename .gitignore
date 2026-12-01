@@ -1,8 +1,15 @@
 build/
+build-*/
+bench_out/
 *.svg
 !assets/*.svg
+!tests/assets/*.svg
 *.ppm
 *.png
+!assets/*.png
+*.bmp
+*.nsys-rep
+*.ncu-rep
 .DS_Store
 .vscode/
 .idea/
