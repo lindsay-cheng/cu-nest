@@ -15,8 +15,11 @@
 
 namespace cunest::kern {
 
-constexpr int kBlock = 128;
-constexpr int kWarps = kBlock / 32;
+constexpr int kMinBlock = 128;
+constexpr int kMaxBlock = 512;
+constexpr int kMaxWarps = kMaxBlock / 32;
+constexpr int kChainThreadsPerSm = 1024;
+constexpr int kPrivateScan = 4;
 constexpr uint64_t kNoKey = ~0ULL;
 constexpr int64_t kUnplacedPenalty = int64_t(1) << 36;
 constexpr int64_t kWidthUnit = 4096;
@@ -56,6 +59,7 @@ struct ProblemView {
     const uint16_t* defect_maxrun;
     int ck_every;
     int num_ck;
+    int block;
 };
 
 struct Choice {
@@ -140,6 +144,10 @@ CUNEST_HD bool columns_fit(const uint16_t* maxrun, const uint16_t* colrun, int x
         }
     }
     return true;
+}
+
+CUNEST_HD bool valid_block(int block) {
+    return block == kMinBlock || block == 2 * kMinBlock || block == kMaxBlock;
 }
 
 CUNEST_HD Choice choose(const ProblemView& pv, int part, int gene) {
@@ -241,6 +249,43 @@ CUNEST_HD uint64_t chunk_bound(const ProblemView& pv, const Choice& ch, int used
     return make_key(used, x0 + ch.min_w, 0, 0, pv.sheet_w, pv.sheet_h);
 }
 
+struct Probe {
+    int r;
+    int x;
+    int n;
+    uint64_t key0;
+    uint64_t key_step;
+};
+
+CUNEST_HD bool probe_init(
+    const ProblemView& pv,
+    const uint16_t* maxrun,
+    const Choice& ch,
+    int c,
+    uint64_t snap,
+    int used,
+    Probe& p) {
+    p.r = c % ch.count;
+    const int xi = c / ch.count;
+    const Variant& v = pv.variants[ch.v0 + p.r];
+    if (xi >= v.nx) {
+        return false;
+    }
+    p.x = xi * pv.x_step;
+    p.key0 = make_key(used, p.x + v.w, 0, p.r, pv.sheet_w, pv.sheet_h);
+    if (p.key0 >= snap) {
+        return false;
+    }
+    if (!columns_fit(maxrun, pv.colrun + v.colrun_off, p.x, v.w)) {
+        return false;
+    }
+    p.key_step = static_cast<uint64_t>(pv.y_step) << 8;
+    const uint64_t span = snap - p.key0;
+    const uint64_t below = span / p.key_step + (span % p.key_step != 0ULL ? 1ULL : 0ULL);
+    p.n = below < static_cast<uint64_t>(v.ny) ? static_cast<int>(below) : v.ny;
+    return p.n > 0;
+}
+
 CUNEST_HD uint64_t eval_candidate(
     const ProblemView& pv,
     const uint64_t* sheet,
@@ -250,29 +295,15 @@ CUNEST_HD uint64_t eval_candidate(
     uint64_t snap,
     int used,
     uint64_t& evals) {
-    const int r = c % ch.count;
-    const int xi = c / ch.count;
-    const Variant& v = pv.variants[ch.v0 + r];
-    if (xi >= v.nx) {
+    Probe p;
+    if (!probe_init(pv, maxrun, ch, c, snap, used, p)) {
         return kNoKey;
     }
-    const int x = xi * pv.x_step;
-    const int right = x + v.w;
-    if (make_key(used, right, 0, r, pv.sheet_w, pv.sheet_h) >= snap) {
-        return kNoKey;
-    }
-    if (!columns_fit(maxrun, pv.colrun + v.colrun_off, x, v.w)) {
-        return kNoKey;
-    }
-    for (int yi = 0; yi < v.ny; ++yi) {
-        const int y = yi * pv.y_step;
-        const uint64_t key = make_key(used, right, y, r, pv.sheet_w, pv.sheet_h);
-        if (key >= snap) {
-            return kNoKey;
-        }
+    const Variant& v = pv.variants[ch.v0 + p.r];
+    for (int yi = 0; yi < p.n; ++yi) {
         ++evals;
-        if (!collides(sheet, pv.sheet_wpr, v, pv.words, x, y)) {
-            return key;
+        if (!collides(sheet, pv.sheet_wpr, v, pv.words, p.x, yi * pv.y_step)) {
+            return p.key0 + static_cast<uint64_t>(yi) * p.key_step;
         }
     }
     return kNoKey;

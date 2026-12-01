@@ -262,11 +262,15 @@ void test_decoder_matches_naive_oracle() {
             const std::vector<int> ord(orders.begin() + static_cast<ptrdiff_t>(b * n), orders.begin() + static_cast<ptrdiff_t>((b + 1) * n));
             const std::vector<int> gen(genes.begin() + static_cast<ptrdiff_t>(b * n), genes.begin() + static_cast<ptrdiff_t>((b + 1) * n));
             const NaiveResult ref = naive_decode(fp, prep, ord, gen);
-            std::vector<Placement> got(n);
-            uint64_t evals = 0;
-            const int64_t e = decode_layout(fp.view(), ord.data(), gen.data(), 0, nullptr, nullptr, sheet.data(), runs.data(), got.data(), evals);
-            check(e == ref.energy, "bitboard decoder energy matches uint8 oracle");
-            same_placements(got, ref.placements, "bitboard decoder vs uint8 oracle");
+            for (int block : {kern::kMinBlock, 2 * kern::kMinBlock, kern::kMaxBlock}) {
+                FlatProblem fb = fp;
+                fb.block = block;
+                std::vector<Placement> got(n);
+                uint64_t evals = 0;
+                const int64_t e = decode_layout(fb.view(), ord.data(), gen.data(), 0, nullptr, nullptr, sheet.data(), runs.data(), got.data(), evals);
+                check(e == ref.energy, "bitboard decoder energy matches uint8 oracle at every block size");
+                same_placements(got, ref.placements, "bitboard decoder vs uint8 oracle at every block size");
+            }
         }
     }
 }
@@ -498,16 +502,29 @@ void test_cuda_parity() {
             paint_circle(defects, c.w / 3, c.h / 2, 20, true);
             paint_circle(defects, 2 * c.w / 3, c.h / 4, 14, true);
         }
-        const FlatProblem fp = flatten_problem(prep, defects, c.w, c.h, 1, 1);
+        FlatProblem fp = flatten_problem(prep, defects, c.w, c.h, 1, 1);
         check(cuda_problem_fits(fp), "parity case fits shared memory");
+        check(cuda_resident_chains(fp) > 0, "occupancy query reports resident chains");
         std::vector<int> orders;
         std::vector<int> genes;
         random_orders(fp, 12, 5, orders, genes);
-        const BatchDecode cpu = decode_batch_cpu(fp, orders, genes, 12, 4, true);
-        const BatchDecode gpu = decode_batch_cuda(fp, orders, genes, 12, true);
-        check(cpu.energies == gpu.energies, "cuda batch decode energies bit-exact vs cpu");
-        check(cpu.evals == gpu.evals, "cuda batch decode eval counts identical to cpu");
-        same_placements(cpu.placements, gpu.placements, "cuda batch decode placements");
+        std::vector<int64_t> ref_energies;
+        for (int block : {kern::kMinBlock, 2 * kern::kMinBlock, kern::kMaxBlock}) {
+            FlatProblem fb = fp;
+            fb.block = block;
+            const BatchDecode cpu = decode_batch_cpu(fb, orders, genes, 12, 4, true);
+            const BatchDecode gpu = decode_batch_cuda(fb, orders, genes, 12, true);
+            check(cpu.energies == gpu.energies, "cuda batch decode energies bit-exact vs cpu at every block size");
+            check(cpu.evals == gpu.evals, "cuda batch decode eval counts identical to cpu at every block size");
+            same_placements(cpu.placements, gpu.placements, "cuda batch decode placements at every block size");
+            if (ref_energies.empty()) {
+                ref_energies = cpu.energies;
+            }
+            check(cpu.energies == ref_energies, "block size never changes decoded energies");
+        }
+        if (&c == &cases.back()) {
+            fp.block = kern::kMaxBlock;
+        }
 
         EngineConfig cfg;
         cfg.islands = 2;

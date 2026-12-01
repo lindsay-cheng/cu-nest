@@ -15,6 +15,7 @@
 #include <chrono>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace cunest {
@@ -48,15 +49,30 @@ void download(std::vector<T>& host, const T* dev, size_t count) {
     }
 }
 
+size_t red_bytes(const FlatProblem& fp) {
+    return 2 * static_cast<size_t>(fp.block / 32) * sizeof(uint64_t);
+}
+
 size_t chain_smem_bytes(const FlatProblem& fp) {
-    return fp.sheet_words() * sizeof(uint64_t) + 2 * kern::kWarps * sizeof(uint64_t) +
+    return fp.sheet_words() * sizeof(uint64_t) + red_bytes(fp) +
            4 * static_cast<size_t>(fp.num_parts) * sizeof(int) + static_cast<size_t>(fp.sheet_w) * sizeof(uint16_t) +
            static_cast<size_t>(fp.num_ck + 1);
 }
 
 size_t batch_smem_bytes(const FlatProblem& fp) {
-    return fp.sheet_words() * sizeof(uint64_t) + 2 * kern::kWarps * sizeof(uint64_t) +
+    return fp.sheet_words() * sizeof(uint64_t) + red_bytes(fp) +
            2 * static_cast<size_t>(fp.num_parts) * sizeof(int) + static_cast<size_t>(fp.sheet_w) * sizeof(uint16_t);
+}
+
+template <typename F>
+void with_block(int block, F&& f) {
+    if (block == kern::kMaxBlock) {
+        f(std::integral_constant<int, kern::kMaxBlock>{});
+    } else if (block == 2 * kern::kMinBlock) {
+        f(std::integral_constant<int, 2 * kern::kMinBlock>{});
+    } else {
+        f(std::integral_constant<int, kern::kMinBlock>{});
+    }
 }
 
 size_t device_smem_limit() {
@@ -86,38 +102,99 @@ __device__ __forceinline__ uint64_t warp_sum(uint64_t v) {
     return v;
 }
 
+__device__ __forceinline__ uint64_t warp_eval(
+    const kern::ProblemView& pv,
+    const uint64_t* s_sheet,
+    const uint16_t* s_maxrun,
+    const kern::Choice& ch,
+    int c,
+    int total,
+    uint64_t snap,
+    int used,
+    uint64_t& evals) {
+    const int lane = static_cast<int>(threadIdx.x & 31);
+    kern::Probe p{0, 0, 0, 0ULL, 0ULL};
+    uint64_t key = kern::kNoKey;
+    int yi = 0;
+    if (c < total && kern::probe_init(pv, s_maxrun, ch, c, snap, used, p)) {
+        const kern::Variant& v = pv.variants[ch.v0 + p.r];
+        const int lim = p.n < kern::kPrivateScan ? p.n : kern::kPrivateScan;
+        for (; yi < lim; ++yi) {
+            ++evals;
+            if (!kern::collides(s_sheet, pv.sheet_wpr, v, pv.words, p.x, yi * pv.y_step)) {
+                key = p.key0 + static_cast<uint64_t>(yi) * p.key_step;
+                break;
+            }
+        }
+    }
+    unsigned pending = __ballot_sync(0xFFFFFFFFu, key == kern::kNoKey && yi < p.n);
+    while (pending != 0u) {
+        const int leader = __ffs(pending) - 1;
+        pending &= pending - 1u;
+        const int lr = __shfl_sync(0xFFFFFFFFu, p.r, leader);
+        const int lx = __shfl_sync(0xFFFFFFFFu, p.x, leader);
+        const int ln = __shfl_sync(0xFFFFFFFFu, p.n, leader);
+        const int ly = __shfl_sync(0xFFFFFFFFu, yi, leader);
+        const kern::Variant& v = pv.variants[ch.v0 + lr];
+        int first = ln;
+        for (int b = ly; b < ln; b += 32) {
+            const int y = b + lane;
+            const bool fit = y < ln && !kern::collides(s_sheet, pv.sheet_wpr, v, pv.words, lx, y * pv.y_step);
+            const unsigned hits = __ballot_sync(0xFFFFFFFFu, fit);
+            if (hits != 0u) {
+                first = b + __ffs(hits) - 1;
+                break;
+            }
+        }
+        if (lane == leader) {
+            if (first < ln) {
+                evals += static_cast<uint64_t>(first - ly + 1);
+                key = p.key0 + static_cast<uint64_t>(first) * p.key_step;
+            } else {
+                evals += static_cast<uint64_t>(ln - ly);
+            }
+        }
+    }
+    return key;
+}
+
+template <int B>
 __device__ __forceinline__ uint64_t block_min(uint64_t v, uint64_t* red, int& parity) {
+    constexpr int warps = B / 32;
     v = warp_min(v);
-    uint64_t* buf = red + parity * kern::kWarps;
+    uint64_t* buf = red + parity * warps;
     if ((threadIdx.x & 31) == 0) {
         buf[threadIdx.x >> 5] = v;
     }
     __syncthreads();
     uint64_t m = buf[0];
 #pragma unroll
-    for (int w = 1; w < kern::kWarps; ++w) {
+    for (int w = 1; w < warps; ++w) {
         m = buf[w] < m ? buf[w] : m;
     }
     parity ^= 1;
     return m;
 }
 
+template <int B>
 __device__ __forceinline__ uint64_t block_sum(uint64_t v, uint64_t* red, int& parity) {
+    constexpr int warps = B / 32;
     v = warp_sum(v);
-    uint64_t* buf = red + parity * kern::kWarps;
+    uint64_t* buf = red + parity * warps;
     if ((threadIdx.x & 31) == 0) {
         buf[threadIdx.x >> 5] = v;
     }
     __syncthreads();
     uint64_t s = 0;
 #pragma unroll
-    for (int w = 0; w < kern::kWarps; ++w) {
+    for (int w = 0; w < warps; ++w) {
         s += buf[w];
     }
     parity ^= 1;
     return s;
 }
 
+template <int B>
 __device__ int64_t block_decode(
     const kern::ProblemView& pv,
     const int* order,
@@ -141,19 +218,19 @@ __device__ int64_t block_decode(
         const size_t idx = kern::ck_slot(pv, owner[c0], c0);
         const uint64_t* src = ck->sheets + idx * static_cast<size_t>(words);
         const uint16_t* runs = ck->maxrun + idx * static_cast<size_t>(cols);
-        for (int i = tid; i < words; i += kern::kBlock) {
+        for (int i = tid; i < words; i += B) {
             s_sheet[i] = src[i];
         }
-        for (int i = tid; i < cols; i += kern::kBlock) {
+        for (int i = tid; i < cols; i += B) {
             s_maxrun[i] = runs[i];
         }
         lay = ck->layouts[idx];
         start = c0 * pv.ck_every;
     } else {
-        for (int i = tid; i < words; i += kern::kBlock) {
+        for (int i = tid; i < words; i += B) {
             s_sheet[i] = kern::ld(pv.defects + i);
         }
-        for (int i = tid; i < cols; i += kern::kBlock) {
+        for (int i = tid; i < cols; i += B) {
             s_maxrun[i] = kern::ld16(pv.defect_maxrun + i);
         }
     }
@@ -164,16 +241,12 @@ __device__ int64_t block_decode(
         const kern::Choice ch = kern::choose(pv, p, genes[p]);
         const int total = ch.nx * ch.count;
         uint64_t best = kern::kNoKey;
-        for (int base = 0; base < total; base += kern::kBlock) {
+        for (int base = 0; base < total; base += B) {
             if (kern::chunk_bound(pv, ch, lay.used, base) >= best) {
                 break;
             }
-            const int c = base + tid;
-            uint64_t key = kern::kNoKey;
-            if (c < total) {
-                key = kern::eval_candidate(pv, s_sheet, s_maxrun, ch, c, best, lay.used, evals);
-            }
-            const uint64_t m = block_min(key, s_red, parity);
+            const uint64_t key = warp_eval(pv, s_sheet, s_maxrun, ch, base + tid, total, best, lay.used, evals);
+            const uint64_t m = block_min<B>(key, s_red, parity);
             best = m < best ? m : best;
         }
         if (best != kern::kNoKey) {
@@ -187,7 +260,7 @@ __device__ int64_t block_decode(
             const int s = x & 63;
             const int span = s == 0 ? v.wpr : v.wpr + 1;
             const int cells = v.h * span;
-            for (int i = tid; i < cells; i += kern::kBlock) {
+            for (int i = tid; i < cells; i += B) {
                 const int r = i / span;
                 const int j = i - r * span;
                 const uint64_t w = kern::stamp_word(v, pv.words, r, j, s);
@@ -196,7 +269,7 @@ __device__ int64_t block_decode(
                 }
             }
             __syncthreads();
-            for (int c = x + tid; c < right; c += kern::kBlock) {
+            for (int c = x + tid; c < right; c += B) {
                 s_maxrun[c] = static_cast<uint16_t>(kern::column_free_run(s_sheet, pv.sheet_wpr, pv.sheet_h, c));
             }
             lay.used = right > lay.used ? right : lay.used;
@@ -216,10 +289,10 @@ __device__ int64_t block_decode(
                 const size_t idx = kern::ck_slot(pv, 1 - owner[c], c);
                 uint64_t* dst = ck->sheets + idx * static_cast<size_t>(words);
                 uint16_t* runs = ck->maxrun + idx * static_cast<size_t>(cols);
-                for (int i = tid; i < words; i += kern::kBlock) {
+                for (int i = tid; i < words; i += B) {
                     dst[i] = s_sheet[i];
                 }
-                for (int i = tid; i < cols; i += kern::kBlock) {
+                for (int i = tid; i < cols; i += B) {
                     runs[i] = s_maxrun[i];
                 }
                 if (tid == 0) {
@@ -252,7 +325,8 @@ struct ChainArgs {
     int steps;
 };
 
-__global__ void __launch_bounds__(kern::kBlock) pt_epoch_kernel(ChainArgs a, int init) {
+template <int B>
+__global__ void __launch_bounds__(B, kern::kChainThreadsPerSm / B) pt_epoch_kernel(ChainArgs a, int init) {
     extern __shared__ __align__(16) unsigned char smem_raw[];
     __shared__ int s_flag;
     const int n = a.pv.num_parts;
@@ -260,7 +334,7 @@ __global__ void __launch_bounds__(kern::kBlock) pt_epoch_kernel(ChainArgs a, int
     const int owners = a.pv.num_ck + 1;
     uint64_t* s_sheet = reinterpret_cast<uint64_t*>(smem_raw);
     uint64_t* s_red = s_sheet + words;
-    int* s_cur = reinterpret_cast<int*>(s_red + 2 * kern::kWarps);
+    int* s_cur = reinterpret_cast<int*>(s_red + 2 * (B / 32));
     int* s_cur_g = s_cur + n;
     int* s_cand = s_cur_g + n;
     int* s_cand_g = s_cand + n;
@@ -279,11 +353,11 @@ __global__ void __launch_bounds__(kern::kBlock) pt_epoch_kernel(ChainArgs a, int
     };
     uint8_t* g_owner = a.owner + static_cast<size_t>(state) * static_cast<size_t>(owners);
 
-    for (int i = tid; i < n; i += kern::kBlock) {
+    for (int i = tid; i < n; i += B) {
         s_cur[i] = a.orders[off + i];
         s_cur_g[i] = a.genes[off + i];
     }
-    for (int i = tid; i < owners; i += kern::kBlock) {
+    for (int i = tid; i < owners; i += B) {
         s_owner[i] = g_owner[i];
     }
     __syncthreads();
@@ -292,16 +366,16 @@ __global__ void __launch_bounds__(kern::kBlock) pt_epoch_kernel(ChainArgs a, int
     uint64_t evals = 0;
 
     if (init) {
-        const int64_t e = block_decode(a.pv, s_cur, s_cur_g, 0, &ck, s_owner, s_sheet, s_maxrun, s_red, parity, evals, nullptr);
+        const int64_t e = block_decode<B>(a.pv, s_cur, s_cur_g, 0, &ck, s_owner, s_sheet, s_maxrun, s_red, parity, evals, nullptr);
         if (tid == 0) {
             kern::commit_checkpoints(a.pv, 0, s_owner);
         }
-        for (int i = tid; i < n; i += kern::kBlock) {
+        for (int i = tid; i < n; i += B) {
             a.best_orders[off + i] = s_cur[i];
             a.best_genes[off + i] = s_cur_g[i];
         }
-        const uint64_t total = block_sum(evals, s_red, parity);
-        for (int i = tid; i < owners; i += kern::kBlock) {
+        const uint64_t total = block_sum<B>(evals, s_red, parity);
+        for (int i = tid; i < owners; i += B) {
             g_owner[i] = s_owner[i];
         }
         if (tid == 0) {
@@ -320,7 +394,7 @@ __global__ void __launch_bounds__(kern::kBlock) pt_epoch_kernel(ChainArgs a, int
     __shared__ int s_k0;
 
     for (int step = 0; step < a.steps; ++step) {
-        for (int i = tid; i < n; i += kern::kBlock) {
+        for (int i = tid; i < n; i += B) {
             s_cand[i] = s_cur[i];
             s_cand_g[i] = s_cur_g[i];
         }
@@ -330,7 +404,7 @@ __global__ void __launch_bounds__(kern::kBlock) pt_epoch_kernel(ChainArgs a, int
         }
         __syncthreads();
         const int k0 = s_k0;
-        const int64_t ec = block_decode(a.pv, s_cand, s_cand_g, k0, &ck, s_owner, s_sheet, s_maxrun, s_red, parity, evals, nullptr);
+        const int64_t ec = block_decode<B>(a.pv, s_cand, s_cand_g, k0, &ck, s_owner, s_sheet, s_maxrun, s_red, parity, evals, nullptr);
         if (tid == 0) {
             const uint32_t u = c_neglog[rng.neglog_index()];
             s_flag = kern::accept_move(ec - e, beta, u) ? 1 : 0;
@@ -341,13 +415,13 @@ __global__ void __launch_bounds__(kern::kBlock) pt_epoch_kernel(ChainArgs a, int
         __syncthreads();
         if (s_flag) {
             e = ec;
-            for (int i = tid; i < n; i += kern::kBlock) {
+            for (int i = tid; i < n; i += B) {
                 s_cur[i] = s_cand[i];
                 s_cur_g[i] = s_cand_g[i];
             }
             if (ec < best_e) {
                 best_e = ec;
-                for (int i = tid; i < n; i += kern::kBlock) {
+                for (int i = tid; i < n; i += B) {
                     a.best_orders[off + i] = s_cand[i];
                     a.best_genes[off + i] = s_cand_g[i];
                 }
@@ -359,14 +433,14 @@ __global__ void __launch_bounds__(kern::kBlock) pt_epoch_kernel(ChainArgs a, int
         __syncthreads();
     }
 
-    for (int i = tid; i < n; i += kern::kBlock) {
+    for (int i = tid; i < n; i += B) {
         a.orders[off + i] = s_cur[i];
         a.genes[off + i] = s_cur_g[i];
     }
-    for (int i = tid; i < owners; i += kern::kBlock) {
+    for (int i = tid; i < owners; i += B) {
         g_owner[i] = s_owner[i];
     }
-    const uint64_t total = block_sum(evals, s_red, parity);
+    const uint64_t total = block_sum<B>(evals, s_red, parity);
     if (tid == 0) {
         a.energy[state] = e;
         a.slot_rng[slot] = rng.s;
@@ -391,7 +465,8 @@ __global__ void pt_swap_kernel(
     }
 }
 
-__global__ void __launch_bounds__(kern::kBlock) decode_batch_kernel(
+template <int B>
+__global__ void __launch_bounds__(B) decode_batch_kernel(
     kern::ProblemView pv,
     const int* orders,
     const int* genes,
@@ -404,7 +479,7 @@ __global__ void __launch_bounds__(kern::kBlock) decode_batch_kernel(
     const int words = pv.sheet_wpr * pv.sheet_h;
     uint64_t* s_sheet = reinterpret_cast<uint64_t*>(smem_raw);
     uint64_t* s_red = s_sheet + words;
-    int* s_order = reinterpret_cast<int*>(s_red + 2 * kern::kWarps);
+    int* s_order = reinterpret_cast<int*>(s_red + 2 * (B / 32));
     int* s_genes = s_order + n;
     uint16_t* s_maxrun = reinterpret_cast<uint16_t*>(s_genes + n);
     const int tid = static_cast<int>(threadIdx.x);
@@ -412,19 +487,19 @@ __global__ void __launch_bounds__(kern::kBlock) decode_batch_kernel(
     uint64_t evals = 0;
     for (int b = static_cast<int>(blockIdx.x); b < count; b += static_cast<int>(gridDim.x)) {
         const size_t off = static_cast<size_t>(b) * static_cast<size_t>(n);
-        for (int i = tid; i < n; i += kern::kBlock) {
+        for (int i = tid; i < n; i += B) {
             s_order[i] = orders[off + i];
             s_genes[i] = genes[off + i];
         }
         __syncthreads();
-        const int64_t e = block_decode(pv, s_order, s_genes, 0, nullptr, nullptr, s_sheet, s_maxrun, s_red, parity, evals,
+        const int64_t e = block_decode<B>(pv, s_order, s_genes, 0, nullptr, nullptr, s_sheet, s_maxrun, s_red, parity, evals,
                                        placements != nullptr ? placements + off : nullptr);
         if (tid == 0) {
             energies[b] = e;
         }
         __syncthreads();
     }
-    const uint64_t total = block_sum(evals, s_red, parity);
+    const uint64_t total = block_sum<B>(evals, s_red, parity);
     if (tid == 0) {
         block_evals[blockIdx.x] = total;
     }
@@ -502,7 +577,9 @@ public:
         : fp_(fp), dp_(fp_), st_(make_initial_state(fp_, cfg)) {
         steps_ = std::max(1, cfg.steps_per_epoch);
         smem_ = chain_smem_bytes(fp_);
-        configure_smem(reinterpret_cast<const void*>(pt_epoch_kernel), smem_);
+        with_block(fp_.block, [&](auto bc) {
+            configure_smem(reinterpret_cast<const void*>(pt_epoch_kernel<decltype(bc)::value>), smem_);
+        });
         upload_neglog();
         check(cudaStreamCreate(&stream_), "cudaStreamCreate");
         const size_t s = static_cast<size_t>(st_.slots);
@@ -662,7 +739,10 @@ private:
         a.ck_layouts = d_ck_layouts_;
         a.owner = d_owner_;
         a.steps = steps_;
-        pt_epoch_kernel<<<st_.slots, kern::kBlock, smem_, stream_>>>(a, init);
+        with_block(fp_.block, [&](auto bc) {
+            constexpr int B = decltype(bc)::value;
+            pt_epoch_kernel<B><<<st_.slots, B, smem_, stream_>>>(a, init);
+        });
     }
 
     void pull_energies() {
@@ -733,7 +813,30 @@ std::string cuda_device_name() {
 }
 
 bool cuda_problem_fits(const FlatProblem& fp) {
-    return cuda_backend_available() && chain_smem_bytes(fp) <= device_smem_limit();
+    return cuda_backend_available() && kern::valid_block(fp.block) && chain_smem_bytes(fp) <= device_smem_limit();
+}
+
+int cuda_resident_chains(const FlatProblem& fp) {
+    if (!cuda_problem_fits(fp)) {
+        return 0;
+    }
+    int dev = 0;
+    int sms = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, dev) != cudaSuccess) {
+        return 0;
+    }
+    const size_t smem = chain_smem_bytes(fp);
+    int per_sm = 0;
+    try {
+        with_block(fp.block, [&](auto bc) {
+            constexpr int B = decltype(bc)::value;
+            configure_smem(reinterpret_cast<const void*>(pt_epoch_kernel<B>), smem);
+            check(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&per_sm, pt_epoch_kernel<B>, B, smem), "occupancy query");
+        });
+    } catch (const std::exception&) {
+        return 0;
+    }
+    return per_sm * sms;
 }
 
 std::unique_ptr<Engine> make_cuda_engine(const FlatProblem& fp, const EngineConfig& cfg) {
@@ -769,7 +872,9 @@ BatchDecode decode_batch_cuda(
     const int grid = std::min(count, 65535);
     uint64_t* d_evals = upload(std::vector<uint64_t>(static_cast<size_t>(grid), 0));
     const size_t smem = batch_smem_bytes(fp);
-    configure_smem(reinterpret_cast<const void*>(decode_batch_kernel), smem);
+    with_block(fp.block, [&](auto bc) {
+        configure_smem(reinterpret_cast<const void*>(decode_batch_kernel<decltype(bc)::value>), smem);
+    });
 
     cudaEvent_t e0;
     cudaEvent_t e1;
@@ -777,7 +882,10 @@ BatchDecode decode_batch_cuda(
     check(cudaEventCreate(&e1), "event");
     CUNEST_NVTX_PUSH("decode_batch");
     check(cudaEventRecord(e0), "event record");
-    decode_batch_kernel<<<grid, kern::kBlock, smem>>>(dp.view, d_orders, d_genes, count, d_energy, d_place, d_evals);
+    with_block(fp.block, [&](auto bc) {
+        constexpr int B = decltype(bc)::value;
+        decode_batch_kernel<B><<<grid, B, smem>>>(dp.view, d_orders, d_genes, count, d_energy, d_place, d_evals);
+    });
     check(cudaGetLastError(), "decode_batch launch");
     check(cudaEventRecord(e1), "event record");
     check(cudaEventSynchronize(e1), "event sync");

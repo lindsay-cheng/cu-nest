@@ -30,6 +30,7 @@ kern::ProblemView FlatProblem::view() const {
         defect_maxrun.data(),
         ck_every,
         num_ck,
+        block,
     };
 }
 
@@ -244,12 +245,12 @@ int64_t decode_layout(
         const kern::Choice ch = kern::choose(pv, p, genes[p]);
         const int total = ch.nx * ch.count;
         uint64_t best = kern::kNoKey;
-        for (int base = 0; base < total; base += kern::kBlock) {
+        for (int base = 0; base < total; base += pv.block) {
             if (kern::chunk_bound(pv, ch, lay.used, base) >= best) {
                 break;
             }
             const uint64_t snap = best;
-            const int end = std::min(total, base + kern::kBlock);
+            const int end = std::min(total, base + pv.block);
             for (int c = base; c < end; ++c) {
                 const uint64_t key = kern::eval_candidate(pv, sheet, maxrun, ch, c, snap, lay.used, evals);
                 best = std::min(best, key);
@@ -665,6 +666,10 @@ std::string cuda_device_name() {
 
 bool cuda_problem_fits(const FlatProblem&) {
     return false;
+}
+
+int cuda_resident_chains(const FlatProblem&) {
+    return 0;
 }
 
 std::unique_ptr<Engine> make_cuda_engine(const FlatProblem&, const EngineConfig&) {

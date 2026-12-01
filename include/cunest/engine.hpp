@@ -29,6 +29,7 @@ struct FlatProblem {
     std::vector<uint16_t> defect_maxrun;
     int ck_every = 1;
     int num_ck = 0;
+    int block = kern::kMinBlock;
 
     kern::ProblemView view() const;
     void set_defects(const std::vector<uint64_t>& words_in);
@@ -125,6 +126,7 @@ std::unique_ptr<Engine> make_engine(const FlatProblem& fp, const EngineConfig& c
 bool cuda_backend_available();
 std::string cuda_device_name();
 bool cuda_problem_fits(const FlatProblem& fp);
+int cuda_resident_chains(const FlatProblem& fp);
 
 struct BatchDecode {
     std::vector<int64_t> energies;

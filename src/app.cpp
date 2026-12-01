@@ -314,10 +314,11 @@ bool ends_with(const std::string& s, const char* suffix) {
     return true;
 }
 
-EngineConfig app_engine_config(Backend b, uint64_t seed) {
+EngineConfig app_engine_config(Backend b, uint64_t seed, const FlatProblem& fp) {
     EngineConfig cfg;
-    cfg.islands = b == Backend::Cuda ? 16 : 2;
     cfg.replicas = 8;
+    const int resident = b == Backend::Cuda ? cuda_resident_chains(fp) : 0;
+    cfg.islands = resident > 0 ? std::max(1, resident / cfg.replicas) : (b == Backend::Cuda ? 16 : 2);
     cfg.steps_per_epoch = b == Backend::Cuda ? 4 : 2;
     cfg.seed = seed;
     cfg.t_hot = 1.5;
@@ -365,7 +366,7 @@ void worker_loop(Shared& st, std::atomic<bool>& running, std::atomic<bool>& paus
         const Backend backend = want_cuda && cuda_backend_available() ? Backend::Cuda : Backend::Cpu;
         if (pgen != seen_problem || !engine || want_cuda != seen_cuda) {
             fp = flatten_problem(prob->prepared, defects, prob->sheet_w, prob->sheet_h, 1, 1);
-            engine = make_engine(fp, app_engine_config(backend, seed++), backend);
+            engine = make_engine(fp, app_engine_config(backend, seed++, fp), backend);
             seen_problem = pgen;
             seen_defects = dgen;
             seen_cuda = want_cuda;

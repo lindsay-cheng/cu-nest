@@ -32,6 +32,7 @@ struct Options {
     int steps = -1;
     int islands = -1;
     int replicas = -1;
+    int block = 0;
     int res = 160;
     double seconds = 0.0;
     double width_factor = 1.7;
@@ -56,7 +57,9 @@ void usage() {
         "  --backend cpu|cuda|both   backends to run (default both, cuda skipped when unavailable)\n"
         "  --instances a,b,c         esicup instance names (default all bundled)\n"
         "  --epochs N --steps N      parallel tempering epochs and SA steps per epoch\n"
-        "  --islands N --replicas N  chain layout (chains = islands * replicas)\n"
+        "  --islands N|auto          chain islands; auto fills the gpu (sm count x resident blocks)\n"
+        "  --replicas N              temperatures per island (chains = islands * replicas)\n"
+        "  --block 128|256|512       threads per chain block (default chosen from sheet size)\n"
         "  --seconds S               esicup wall clock budget per instance and backend\n"
         "  --res H                   esicup strip height in cells (default 160)\n"
         "  --threads N               cpu worker threads (default all cores)\n"
@@ -87,7 +90,21 @@ Options parse(int argc, char** argv) {
         else if (a == "--threads") o.threads = std::atoi(next().c_str());
         else if (a == "--epochs") o.epochs = std::atoi(next().c_str());
         else if (a == "--steps") o.steps = std::atoi(next().c_str());
-        else if (a == "--islands") o.islands = std::atoi(next().c_str());
+        else if (a == "--islands") {
+            const std::string v = next();
+            o.islands = v == "auto" ? 0 : std::atoi(v.c_str());
+            if (o.islands < 0 || (o.islands == 0 && v != "auto")) {
+                usage();
+                std::exit(2);
+            }
+        }
+        else if (a == "--block") {
+            o.block = std::atoi(next().c_str());
+            if (!kern::valid_block(o.block)) {
+                usage();
+                std::exit(2);
+            }
+        }
         else if (a == "--replicas") o.replicas = std::atoi(next().c_str());
         else if (a == "--res") o.res = std::atoi(next().c_str());
         else if (a == "--seconds") o.seconds = std::atof(next().c_str());
@@ -114,6 +131,30 @@ std::vector<Backend> backends(const Options& o) {
         out.push_back(Backend::Cpu);
     }
     return out;
+}
+
+FlatProblem with_block(FlatProblem fp, const Options& o) {
+    if (o.block > 0) {
+        fp.block = o.block;
+    }
+    return fp;
+}
+
+EngineConfig chain_config(EngineConfig e, const Options& o, const FlatProblem& fp, int fallback) {
+    e.islands = fallback;
+    if (o.islands > 0) {
+        e.islands = o.islands;
+    } else if (o.islands == 0) {
+        const int resident = cuda_resident_chains(fp);
+        if (resident > 0) {
+            e.islands = std::max(1, resident / std::max(1, e.replicas));
+        }
+    }
+    return e;
+}
+
+void print_chains(const char* label, const EngineConfig& e, const FlatProblem& fp) {
+    std::printf("%-20s chains %d (%d islands x %d replicas), block %d\n", label, e.islands * e.replicas, e.islands, e.replicas, fp.block);
 }
 
 const char* backend_tag(Backend b) {
@@ -208,12 +249,11 @@ int mode_kits(const Options& o) {
     };
     const int sw = 384;
     const int sh = 224;
-    EngineConfig ecfg;
-    ecfg.islands = o.islands > 0 ? o.islands : 4;
-    ecfg.replicas = o.replicas > 0 ? o.replicas : 8;
-    ecfg.steps_per_epoch = o.steps > 0 ? o.steps : 8;
-    ecfg.threads = o.threads;
-    ecfg.seed = o.seed;
+    EngineConfig base;
+    base.replicas = o.replicas > 0 ? o.replicas : 8;
+    base.steps_per_epoch = o.steps > 0 ? o.steps : 8;
+    base.threads = o.threads;
+    base.seed = o.seed;
     const int epochs = o.epochs > 0 ? o.epochs : 16;
     print_header();
     int bad = 0;
@@ -226,7 +266,9 @@ int mode_kits(const Options& o) {
             paint_circle(defects, 220, 75, 22, true);
             paint_circle(defects, 300, 170, 18, true);
         }
-        const FlatProblem fp = flatten_problem(prep, defects, sw, sh, 1, 1);
+        const FlatProblem fp = with_block(flatten_problem(prep, defects, sw, sh, 1, 1), o);
+        const EngineConfig ecfg = chain_config(base, o, fp, 4);
+        print_chains(k.name, ecfg, fp);
         std::vector<int64_t> energies;
         for (Backend b : backends(o)) {
             RunOutput r = run_engine(fp, prep, ecfg, b, epochs, 0.0);
@@ -252,14 +294,13 @@ int mode_kits(const Options& o) {
 
 int mode_esicup(const Options& o) {
     std::vector<std::string> names = o.instances.empty() ? esicup_instance_names() : o.instances;
-    EngineConfig ecfg;
-    ecfg.islands = o.islands > 0 ? o.islands : 4;
-    ecfg.replicas = o.replicas > 0 ? o.replicas : 8;
-    ecfg.steps_per_epoch = o.steps > 0 ? o.steps : 16;
-    ecfg.threads = o.threads;
-    ecfg.seed = o.seed;
-    ecfg.t_hot = 1.5;
-    ecfg.t_cold = 0.01;
+    EngineConfig base;
+    base.replicas = o.replicas > 0 ? o.replicas : 8;
+    base.steps_per_epoch = o.steps > 0 ? o.steps : 16;
+    base.threads = o.threads;
+    base.seed = o.seed;
+    base.t_hot = 1.5;
+    base.t_cold = 0.01;
     const int epochs = o.epochs > 0 ? o.epochs : (o.seconds > 0.0 ? 4 : 40);
     print_header();
     int bad = 0;
@@ -276,7 +317,9 @@ int mode_esicup(const Options& o) {
         const auto prep = prepare_parts(inst.parts, 1, plan.scale, 0);
         Bitboard defects;
         defects.resize(plan.sheet_w, plan.sheet_h);
-        const FlatProblem fp = flatten_problem(prep, defects, plan.sheet_w, plan.sheet_h, 1, 1);
+        const FlatProblem fp = with_block(flatten_problem(prep, defects, plan.sheet_w, plan.sheet_h, 1, 1), o);
+        const EngineConfig ecfg = chain_config(base, o, fp, 4);
+        print_chains(name.c_str(), ecfg, fp);
         std::vector<int64_t> energies;
         for (Backend b : backends(o)) {
             RunOutput r = run_engine(fp, prep, ecfg, b, epochs, o.seconds);
@@ -340,7 +383,7 @@ int mode_scaling(const Options& o) {
         const auto prep = prepare_parts(polys, 16, c.scale, 1);
         Bitboard defects;
         defects.resize(c.sheet_w, c.sheet_h);
-        const FlatProblem fp = flatten_problem(prep, defects, c.sheet_w, c.sheet_h, 1, 1);
+        const FlatProblem fp = with_block(flatten_problem(prep, defects, c.sheet_w, c.sheet_h, 1, 1), o);
         const size_t n = static_cast<size_t>(fp.num_parts);
         std::vector<int> orders(static_cast<size_t>(batch) * n);
         std::vector<int> genes(static_cast<size_t>(batch) * n, -1);
@@ -354,7 +397,7 @@ int mode_scaling(const Options& o) {
             }
         }
         char label[64];
-        std::snprintf(label, sizeof(label), "%dx%d", c.sheet_w, c.sheet_h);
+        std::snprintf(label, sizeof(label), "%dx%d b%d", c.sheet_w, c.sheet_h, fp.block);
         const BatchDecode cpu = decode_batch_cpu(fp, orders, genes, batch, o.threads, false);
         const double cpu_rate = batch / (cpu.elapsed_ms * 1e-3);
         std::printf("%-18s %6d %-26s %10.1f %10.4f %11.0f %9.1fM %8s %6s\n", label, c.parts,
@@ -387,10 +430,10 @@ int mode_profile(const Options& o) {
     const auto prep = prepare_parts(inst.parts, 1, plan.scale, 0);
     Bitboard defects;
     defects.resize(plan.sheet_w, plan.sheet_h);
-    const FlatProblem fp = flatten_problem(prep, defects, plan.sheet_w, plan.sheet_h, 1, 1);
+    const FlatProblem fp = with_block(flatten_problem(prep, defects, plan.sheet_w, plan.sheet_h, 1, 1), o);
     EngineConfig ecfg;
-    ecfg.islands = o.islands > 0 ? o.islands : 8;
     ecfg.replicas = o.replicas > 0 ? o.replicas : 8;
+    ecfg = chain_config(ecfg, o, fp, 8);
     ecfg.steps_per_epoch = o.steps > 0 ? o.steps : 8;
     ecfg.threads = o.threads;
     ecfg.seed = o.seed;
@@ -399,8 +442,8 @@ int mode_profile(const Options& o) {
     auto engine = make_engine(fp, ecfg, b);
     engine->run(epochs);
     const EngineCounters c = engine->counters();
-    std::printf("profile %s on %s: sheet %dx%d, %d chains, %d epochs x %d steps, %.1f ms, %llu layouts, %llu evals\n",
-                name.c_str(), engine->name().c_str(), fp.sheet_w, fp.sheet_h, ecfg.islands * ecfg.replicas, epochs,
+    std::printf("profile %s on %s: sheet %dx%d, block %d, %d chains, %d epochs x %d steps, %.1f ms, %llu layouts, %llu evals\n",
+                name.c_str(), engine->name().c_str(), fp.sheet_w, fp.sheet_h, fp.block, ecfg.islands * ecfg.replicas, epochs,
                 ecfg.steps_per_epoch, c.elapsed_ms, static_cast<unsigned long long>(c.decodes), static_cast<unsigned long long>(c.evals));
     return 0;
 }
