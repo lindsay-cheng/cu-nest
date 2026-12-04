@@ -32,7 +32,7 @@ Hardware: Tesla T4 (`sm_75`, 15 GB), `nvcc` 13.0.88, GCC 13.3.0, built with `CUD
 
 ### Identical batch-decode scaling (`cunest_bench scaling --epochs 256`)
 
-256 layouts per case with identical part orders on all backends. This table isolates the warp-cooperative y-search (`initial T4` vs `tuned T4`). As bitboard footprint grows from 4 KB to 32 KB, SMEM residency drops and T4 speedup over M4 narrows from 7.54x (`512x224`) to 4.16x (`1024x256`).
+256 layouts per case with identical part orders on all backends. This table isolates the warp-cooperative y-search (`initial T4` vs `tuned T4`). GPU timings measure kernel execution via CUDA events (excluding host-device copies), while CPU timings measure wall-clock execution across worker threads. As bitboard footprint grows from 4 KB to 32 KB, SMEM residency drops and T4 speedup over M4 narrows from 7.54x (`512x224`) to 4.16x (`1024x256`).
 
 | sheet | parts | M4 10T ms/layout | Xeon 2T ms/layout | initial T4 ms/layout | tuned T4 ms/layout | T4 evals/s | vs M4 10T | vs Xeon 2T | parity |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |

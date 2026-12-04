@@ -119,6 +119,11 @@ NestResult decode_result(
     const std::vector<int>& order,
     const std::vector<int>& genes);
 
+NestResult finish_result(
+    const FlatProblem& fp,
+    const std::vector<PreparedPart>& parts,
+    const Engine& engine);
+
 std::unique_ptr<Engine> make_cpu_engine(const FlatProblem& fp, const EngineConfig& cfg);
 std::unique_ptr<Engine> make_cuda_engine(const FlatProblem& fp, const EngineConfig& cfg);
 std::unique_ptr<Engine> make_engine(const FlatProblem& fp, const EngineConfig& cfg, Backend backend);

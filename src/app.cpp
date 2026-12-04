@@ -3,7 +3,6 @@
 #include "cunest/esicup.hpp"
 #include "cunest/geometry.hpp"
 #include "cunest/kits.hpp"
-#include "cunest/solver.hpp"
 #include "cunest/svg_io.hpp"
 
 #include <SDL.h>

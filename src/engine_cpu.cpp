@@ -613,6 +613,26 @@ std::unique_ptr<Engine> make_cpu_engine(const FlatProblem& fp, const EngineConfi
     return std::make_unique<CpuEngine>(fp, cfg);
 }
 
+NestResult finish_result(
+    const FlatProblem& fp,
+    const std::vector<PreparedPart>& parts,
+    const Engine& engine) {
+    std::vector<int> order;
+    std::vector<int> genes;
+    engine.best_state(order, genes);
+    NestResult res = decode_result(fp, parts, order, genes);
+    const EngineCounters c = engine.counters();
+    res.stats.backend = engine.name();
+    res.stats.evals_total = c.evals;
+    res.stats.decodes_total = c.decodes;
+    res.stats.iterations = c.decodes;
+    res.stats.elapsed_ms = c.elapsed_ms;
+    const double sec = c.elapsed_ms * 1e-3;
+    res.stats.evals_per_sec = sec > 0.0 ? static_cast<double>(c.evals) / sec : 0.0;
+    res.stats.decodes_per_sec = sec > 0.0 ? static_cast<double>(c.decodes) / sec : 0.0;
+    return res;
+}
+
 std::unique_ptr<Engine> make_engine(const FlatProblem& fp, const EngineConfig& cfg, Backend backend) {
     if (backend == Backend::Cuda && cuda_backend_available() && cuda_problem_fits(fp)) {
         if (auto e = make_cuda_engine(fp, cfg)) {

@@ -9,10 +9,6 @@
 #define CUNEST_HD inline
 #endif
 
-#if !defined(__CUDA_ARCH__)
-#include <bit>
-#endif
-
 namespace cunest::kern {
 
 constexpr int kMinBlock = 128;
@@ -81,14 +77,6 @@ struct CkStore {
     uint16_t* maxrun;
     Layout* layouts;
 };
-
-CUNEST_HD int popc(uint64_t v) {
-#if defined(__CUDA_ARCH__)
-    return __popcll(static_cast<unsigned long long>(v));
-#else
-    return std::popcount(v);
-#endif
-}
 
 CUNEST_HD uint64_t ld(const uint64_t* p) {
 #if defined(__CUDA_ARCH__)
@@ -192,28 +180,6 @@ CUNEST_HD bool collides(const uint64_t* sheet, int sheet_wpr, const Variant& v, 
         }
     }
     return false;
-}
-
-CUNEST_HD int overlap_cells(const uint64_t* sheet, int sheet_wpr, const Variant& v, const uint64_t* words, int x, int y) {
-    const int wo = x >> 6;
-    const int s = x & 63;
-    const uint64_t* part = words + v.word_off;
-    int total = 0;
-    for (int r = 0; r < v.h; ++r) {
-        const uint64_t* srow = sheet + (y + r) * sheet_wpr + wo;
-        const uint64_t* prow = part + r * v.wpr;
-        uint64_t carry = 0;
-        for (int w = 0; w < v.wpr; ++w) {
-            const uint64_t p = ld(prow + w);
-            const uint64_t shifted = s == 0 ? p : ((p << s) | carry);
-            total += popc(srow[w] & shifted);
-            carry = s == 0 ? 0 : (p >> (64 - s));
-        }
-        if (carry) {
-            total += popc(srow[v.wpr] & carry);
-        }
-    }
-    return total;
 }
 
 CUNEST_HD uint64_t stamp_word(const Variant& v, const uint64_t* words, int r, int j, int s) {

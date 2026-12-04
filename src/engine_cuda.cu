@@ -81,10 +81,10 @@ size_t device_smem_limit() {
         return 0;
     }
     int optin = 0;
-    if (cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev) != cudaSuccess) {
+    if (cudaDeviceGetAttribute(&optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev) != cudaSuccess || optin <= 256) {
         return 0;
     }
-    return static_cast<size_t>(optin) - 256;
+    return static_cast<size_t>(optin - 256);
 }
 
 __device__ __forceinline__ uint64_t warp_min(uint64_t v) {
@@ -843,11 +843,7 @@ std::unique_ptr<Engine> make_cuda_engine(const FlatProblem& fp, const EngineConf
     if (!cuda_problem_fits(fp)) {
         return nullptr;
     }
-    try {
-        return std::make_unique<CudaEngine>(fp, cfg);
-    } catch (const std::exception&) {
-        return nullptr;
-    }
+    return std::make_unique<CudaEngine>(fp, cfg);
 }
 
 BatchDecode decode_batch_cuda(

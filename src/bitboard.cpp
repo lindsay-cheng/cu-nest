@@ -1,4 +1,5 @@
 #include "cunest/bitboard.hpp"
+#include "cunest/geometry.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -72,15 +73,6 @@ Ring transform_ring(const Ring& src, float c, float s, float scale) {
         out[i] = {(src[i].x * c - src[i].y * s) * scale, (src[i].x * s + src[i].y * c) * scale};
     }
     return out;
-}
-
-double ring_signed_area(const Ring& r) {
-    double a = 0.0;
-    const size_t n = r.size();
-    for (size_t i = 0, j = n - 1; i < n; j = i++) {
-        a += static_cast<double>(r[j].x) * r[i].y - static_cast<double>(r[i].x) * r[j].y;
-    }
-    return 0.5 * a;
 }
 
 }
@@ -237,51 +229,6 @@ std::vector<PreparedPart> prepare_parts(const std::vector<Polygon>& polys, int n
     return out;
 }
 
-bool collides_bitboard(const Bitboard& sheet, const Bitboard& part, int ox, int oy) {
-    if (ox < 0 || oy < 0 || ox + part.width > sheet.width || oy + part.height > sheet.height) {
-        return true;
-    }
-
-    const int word_off = ox >> 6;
-    const int bit_shift = ox & 63;
-    const int inv_shift = 64 - bit_shift;
-    const int sw = sheet.words_per_row;
-    const int pw = part.words_per_row;
-
-    if (bit_shift == 0) {
-        for (int y = 0; y < part.height; ++y) {
-            const uint64_t* srow = sheet.words.data() + static_cast<size_t>(oy + y) * sw + word_off;
-            const uint64_t* prow = part.words.data() + static_cast<size_t>(y) * pw;
-            for (int w = 0; w < pw; ++w) {
-                if (srow[w] & prow[w]) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    for (int y = 0; y < part.height; ++y) {
-        const uint64_t* srow = sheet.words.data() + static_cast<size_t>(oy + y) * sw + word_off;
-        const uint64_t* prow = part.words.data() + static_cast<size_t>(y) * pw;
-        for (int w = 0; w < pw; ++w) {
-            const uint64_t v = prow[w];
-            if (v == 0ULL) {
-                continue;
-            }
-            if (srow[w] & (v << bit_shift)) {
-                return true;
-            }
-            if (word_off + w + 1 < sw) {
-                if (srow[w + 1] & (v >> inv_shift)) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
 int overlap_count_bitboard(const Bitboard& sheet, const Bitboard& part, int ox, int oy) {
     if (ox < 0 || oy < 0 || ox + part.width > sheet.width || oy + part.height > sheet.height) {
         return part.width * part.height;
@@ -397,29 +344,6 @@ std::vector<uint8_t> bitboard_to_bytes(const Bitboard& board) {
         }
     }
     return out;
-}
-
-bool collides_naive_bytes(
-    const std::vector<uint8_t>& sheet,
-    int sw,
-    int sh,
-    const std::vector<uint8_t>& part,
-    int pw,
-    int ph,
-    int ox,
-    int oy) {
-    if (ox < 0 || oy < 0 || ox + pw > sw || oy + ph > sh) {
-        return true;
-    }
-    for (int y = 0; y < ph; ++y) {
-        for (int x = 0; x < pw; ++x) {
-            if (part[static_cast<size_t>(y) * pw + x] &&
-                sheet[static_cast<size_t>(oy + y) * sw + (ox + x)]) {
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 }

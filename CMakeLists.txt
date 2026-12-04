@@ -56,7 +56,6 @@ set(CORE_SOURCES
     src/svg_io.cpp
     src/esicup_io.cpp
     src/engine_cpu.cpp
-    src/solver.cpp
 )
 
 if(CUNEST_HAS_CUDA)

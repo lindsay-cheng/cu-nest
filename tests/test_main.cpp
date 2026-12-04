@@ -3,7 +3,6 @@
 #include "cunest/esicup.hpp"
 #include "cunest/geometry.hpp"
 #include "cunest/kits.hpp"
-#include "cunest/solver.hpp"
 #include "cunest/svg_io.hpp"
 
 #include <algorithm>
@@ -94,13 +93,10 @@ void test_collision_matches_oracle() {
         for (int oy = 0; oy + var.height <= sheet.height; oy += 3) {
             for (int ox = 0; ox + var.width <= sheet.width; ++ox) {
                 const bool ref = naive_collides(sb, pb, ox, oy);
-                check(collides_bitboard(sheet, var.mask, ox, oy) == ref, "collides_bitboard vs uint8 oracle");
                 check(kern::collides(fp.defects.data(), pv.sheet_wpr, fp.variants[0], fp.words.data(), ox, oy) == ref,
                       "kernel collides vs uint8 oracle");
                 const int ov = naive_overlap(sb, pb, ox, oy);
                 check(overlap_count_bitboard(sheet, var.mask, ox, oy) == ov, "overlap_count_bitboard vs uint8 oracle");
-                check(kern::overlap_cells(fp.defects.data(), pv.sheet_wpr, fp.variants[0], fp.words.data(), ox, oy) == ov,
-                      "kernel overlap_cells vs uint8 oracle");
             }
         }
     }
@@ -364,6 +360,19 @@ int verify_all(const std::vector<PreparedPart>& prep, NestResult& res, const Bit
     return bad;
 }
 
+NestResult run_cpu_solve(
+    const std::vector<PreparedPart>& parts,
+    const Bitboard& defects,
+    int sheet_w,
+    int sheet_h,
+    const EngineConfig& cfg,
+    int epochs) {
+    const FlatProblem fp = flatten_problem(parts, defects, sheet_w, sheet_h, 1, 1);
+    auto engine = make_cpu_engine(fp, cfg);
+    engine->run(epochs);
+    return finish_result(fp, parts, *engine);
+}
+
 void test_kits_and_defects_have_zero_overlaps() {
     const std::vector<std::vector<Polygon>> kits = {make_kit_cnc_brackets(), make_kit_crystallography(), make_kit_workshop_dense()};
     std::mt19937 rng(5);
@@ -375,14 +384,12 @@ void test_kits_and_defects_have_zero_overlaps() {
             for (int d = 0; d < scenario * 3; ++d) {
                 paint_circle(defects, static_cast<int>(rng() % 384), static_cast<int>(rng() % 224), 6 + static_cast<int>(rng() % 20), true);
             }
-            SolverConfig cfg;
+            EngineConfig cfg;
             cfg.islands = 2;
             cfg.replicas = 4;
-            cfg.epochs = 2;
             cfg.steps_per_epoch = 2;
             cfg.seed = 11 + scenario;
-            cfg.use_cuda = false;
-            NestResult res = solve_nesting(prep, defects, cfg);
+            NestResult res = run_cpu_solve(prep, defects, 384, 224, cfg, 2);
             check(res.stats.placed_count > res.stats.total_parts / 2, "kit should place most parts");
             check(verify_all(prep, res, defects, 384, 224, true) == 0, "kit layout has zero overlaps (bitboard + exact geometry)");
         }
@@ -410,15 +417,11 @@ void test_esicup_instances() {
         const auto prep = prepare_parts(inst.parts, 1, plan.scale, 0);
         Bitboard defects;
         defects.resize(plan.sheet_w, plan.sheet_h);
-        SolverConfig cfg;
-        cfg.sheet_width = plan.sheet_w;
-        cfg.sheet_height = plan.sheet_h;
+        EngineConfig cfg;
         cfg.islands = 1;
         cfg.replicas = 4;
-        cfg.epochs = 1;
         cfg.steps_per_epoch = 2;
-        cfg.use_cuda = false;
-        NestResult res = solve_nesting(prep, defects, cfg);
+        NestResult res = run_cpu_solve(prep, defects, plan.sheet_w, plan.sheet_h, cfg, 1);
         check(res.stats.placed_count == e.parts, std::string("esicup all parts placed ") + e.name);
         check(verify_all(prep, res, defects, plan.sheet_w, plan.sheet_h, true) == 0, std::string("esicup zero overlaps ") + e.name);
     }
@@ -450,13 +453,11 @@ void test_svg_loading_and_roundtrip() {
     Bitboard defects;
     defects.resize(384, 224);
     paint_circle(defects, 200, 100, 15, true);
-    SolverConfig cfg;
+    EngineConfig cfg;
     cfg.islands = 1;
     cfg.replicas = 2;
-    cfg.epochs = 1;
     cfg.steps_per_epoch = 1;
-    cfg.use_cuda = false;
-    NestResult res = solve_nesting(prep, defects, cfg);
+    NestResult res = run_cpu_solve(prep, defects, 384, 224, cfg, 1);
     compact_layout(prep, res, defects, 384, 224, 1, 2e-3);
     const std::string tmp = "cunest_roundtrip_test.svg";
     check(export_packed_svg(tmp, make_kit_cnc_brackets(), prep, res, defects, 384, 224, 1.0f), "svg export");
