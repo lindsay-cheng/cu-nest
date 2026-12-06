@@ -1,5 +1,9 @@
 # cu-nest
 
+![](assets/demo.gif)
+
+![](assets/demo_brackets.gif)
+
 Cutting irregular parts out of sheet metal, plywood, acrylic, or fabric wastes material unless the pieces are packed tightly without overlapping. When a sheet also has scratches, knots, or damaged areas, an operator has to route parts around those flaws on the fly. `cu-nest` is a C++20 and CUDA polygon nesting engine with a live SDL2 desktop viewer built for that loop: drop in an `.svg` of parts or load an [ESICUP](https://www.euro-online.org/websites/esicup/) nesting benchmark, paint red defect keep-out zones on the sheet with your mouse, watch parts re-pack live with zero overlaps, and export a verified `.svg`.
 
 Both the multi-threaded CPU and CUDA backends execute the same integer-only search kernel and produce bit-identical layouts when given the same configuration, so any CUDA race, warp-reduction bug, or register-spill miscompile fails the test suite immediately. Across all 13 standard ESICUP strip-packing benchmarks, a Tesla T4 reaches 81.65% median utilization (77.92% mean, 0 overlaps) in 1.85 to 7.80 seconds, matching a 30-second 10-thread Apple M4 CPU run in a fraction of the time while reaching 9.70 billion collision checks per second and running 4.2x to 7.5x faster than the M4 on identical batch decodes.
@@ -90,6 +94,7 @@ cmake --build build --config Release
 - `1` to `3` and `4` to `9`: switch built-in CNC kits or ESICUP benchmarks (`shirts`, `albano`, `trousers`, `swim`, `jakobs1`, `shapes0`).
 - Drag and drop any `.svg` or ESICUP `.json` onto the window, and use `[` / `]` to resize sheet height.
 - `C` toggles CPU/CUDA, `Space` pauses, `R` clears painted defects, and `E` compacts, verifies, and exports `packed_output.svg`.
+- Live stats (utilization, placed parts, strip length, overlaps, layouts/s, evals/s, backend) print to the terminal on a single updating line, and status events such as exports print on their own lines.
 
 CLI: `cunest_app [file.svg | file.json | esicup_name] [--size WxH] [--defects] [--cuda] [--snapshot out.bmp --seconds S]`
 

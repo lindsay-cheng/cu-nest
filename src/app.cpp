@@ -34,155 +34,6 @@ constexpr int kKitRotations = 16;
 constexpr int kKerfCells = 1;
 constexpr int kEsicupRes = 160;
 
-const uint8_t* glyph5x7(char ch) {
-    if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
-    static const uint8_t kSpace[7] = {0, 0, 0, 0, 0, 0, 0};
-    static const uint8_t kDigits[10][7] = {
-        {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},
-        {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
-        {0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F},
-        {0x1F, 0x02, 0x04, 0x06, 0x01, 0x11, 0x0E},
-        {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02},
-        {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
-        {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E},
-        {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
-        {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E},
-        {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},
-    };
-    static const uint8_t kAlpha[26][7] = {
-        {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
-        {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E},
-        {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E},
-        {0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C},
-        {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F},
-        {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10},
-        {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F},
-        {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11},
-        {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E},
-        {0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C},
-        {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11},
-        {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F},
-        {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11},
-        {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11},
-        {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
-        {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10},
-        {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D},
-        {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11},
-        {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E},
-        {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04},
-        {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E},
-        {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04},
-        {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11},
-        {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11},
-        {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04},
-        {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F},
-    };
-    static const uint8_t kColon[7] = {0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00};
-    static const uint8_t kDot[7] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06};
-    static const uint8_t kSlash[7] = {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10};
-    static const uint8_t kPercent[7] = {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03};
-    static const uint8_t kDash[7] = {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00};
-    static const uint8_t kPipe[7] = {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04};
-    static const uint8_t kLBrack[7] = {0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E};
-    static const uint8_t kRBrack[7] = {0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E};
-    static const uint8_t kLParen[7] = {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02};
-    static const uint8_t kRParen[7] = {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08};
-    static const uint8_t kPlus[7] = {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00};
-    static const uint8_t kComma[7] = {0x00, 0x00, 0x00, 0x00, 0x06, 0x02, 0x04};
-    static const uint8_t kUnder[7] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F};
-    static const uint8_t kEq[7] = {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00};
-
-    if (ch >= '0' && ch <= '9') return kDigits[ch - '0'];
-    if (ch >= 'A' && ch <= 'Z') return kAlpha[ch - 'A'];
-    if (ch == ':') return kColon;
-    if (ch == '.') return kDot;
-    if (ch == '/') return kSlash;
-    if (ch == '%') return kPercent;
-    if (ch == '-') return kDash;
-    if (ch == '|') return kPipe;
-    if (ch == '[') return kLBrack;
-    if (ch == ']') return kRBrack;
-    if (ch == '(') return kLParen;
-    if (ch == ')') return kRParen;
-    if (ch == '+') return kPlus;
-    if (ch == ',') return kComma;
-    if (ch == '_') return kUnder;
-    if (ch == '=') return kEq;
-    return kSpace;
-}
-
-void draw_text(SDL_Renderer* ren, int x, int y, int scale, const std::string& text, SDL_Color col) {
-    SDL_SetRenderDrawColor(ren, col.r, col.g, col.b, col.a);
-    int cx = x;
-    for (char ch : text) {
-        const uint8_t* g = glyph5x7(ch);
-        for (int row = 0; row < 7; ++row) {
-            for (int bit = 0; bit < 5; ++bit) {
-                if ((g[row] >> (4 - bit)) & 1U) {
-                    SDL_Rect r{cx + bit * scale, y + row * scale, scale, scale};
-                    SDL_RenderFillRect(ren, &r);
-                }
-            }
-        }
-        cx += 6 * scale;
-    }
-}
-
-int text_width(const std::string& text, int scale) {
-    return static_cast<int>(text.size()) * 6 * scale - scale;
-}
-
-std::vector<std::string> split_segments(const std::string& text) {
-    std::vector<std::string> out;
-    size_t start = 0;
-    for (;;) {
-        const size_t bar = text.find("  |  ", start);
-        out.push_back(text.substr(start, bar == std::string::npos ? std::string::npos : bar - start));
-        if (bar == std::string::npos) {
-            break;
-        }
-        start = bar + 5;
-    }
-    return out;
-}
-
-std::vector<std::string> wrap_segments(const std::string& text, int scale, int max_w) {
-    std::vector<std::string> lines;
-    std::string cur;
-    for (const auto& seg : split_segments(text)) {
-        const std::string trial = cur.empty() ? seg : cur + "  |  " + seg;
-        if (!cur.empty() && text_width(trial, scale) > max_w) {
-            lines.push_back(cur);
-            cur = seg;
-        } else {
-            cur = trial;
-        }
-    }
-    if (!cur.empty()) {
-        lines.push_back(cur);
-    }
-    return lines;
-}
-
-struct Layout {
-    int scale = 2;
-    std::vector<std::string> lines;
-};
-
-Layout fit_text(const std::string& text, int preferred, int max_w, int max_lines) {
-    for (int s = preferred; s >= 1; --s) {
-        Layout l{s, wrap_segments(text, s, max_w)};
-        bool fits = static_cast<int>(l.lines.size()) <= max_lines;
-        for (const auto& line : l.lines) {
-            fits = fits && text_width(line, s) <= max_w;
-        }
-        if (fits) {
-            return l;
-        }
-    }
-    return {1, wrap_segments(text, 1, max_w)};
-}
-
 std::string upper(std::string s) {
     for (auto& c : s) {
         if (c >= 'a' && c <= 'z') {
@@ -532,6 +383,10 @@ int main(int argc, char** argv) {
 
     bool painting = false;
     bool erasing = false;
+    std::string last_status;
+    double last_print = -1.0;
+    std::printf("cu-nest controls: LMB paint defect | RMB erase | 1-3 kits | 4-9 ESICUP | drop .svg/.json | [ ] sheet height | "
+                "C cpu/cuda | Space pause | R clear defects | E export svg | Q quit\n");
     const std::vector<std::pair<SDL_Keycode, const char*>> esicup_keys = {
         {SDLK_4, "shirts"}, {SDLK_5, "albano"}, {SDLK_6, "trousers"}, {SDLK_7, "swim"}, {SDLK_8, "jakobs1"}, {SDLK_9, "shapes0"},
     };
@@ -561,10 +416,6 @@ int main(int argc, char** argv) {
         }
         const int sw = prob->sheet_w;
         const int sh = prob->sheet_h;
-
-        const int margin = static_cast<int>(24 * dpi);
-        const int pref = std::max(1, static_cast<int>(std::lround(2 * dpi)));
-        const int line_gap = static_cast<int>(10 * dpi);
 
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -669,8 +520,6 @@ int main(int argc, char** argv) {
             want_cuda = st.want_cuda;
         }
 
-        char l1[256];
-        char l2[256];
         const NestResult empty;
         const NestResult& res = snap ? snap->result : empty;
         const int total = static_cast<int>(prob->polys.size());
@@ -680,49 +529,41 @@ int main(int argc, char** argv) {
             length = res.stats.exact_length / prob->scale;
             util = prob->unit_area / (length * (static_cast<double>(sh) / prob->scale));
         }
-        std::snprintf(l1, sizeof(l1), "CU-NEST  |  %s  |  UTIL: %.1f%%  |  PLACED: %d/%d  |  LENGTH: %.1f  |  OVERLAPS: %d",
-                      prob->name.c_str(), util * 100.0, res.stats.placed_count, total, length, res.stats.overlap_cells);
-        std::string cmp = "CPU " + rate_text(cpu_rate) + "/S";
-        if (cuda_backend_available()) {
-            cmp += "  CUDA " + rate_text(cuda_rate) + "/S";
-            if (cpu_rate > 0.0 && cuda_rate > 0.0) {
-                char sp[32];
-                std::snprintf(sp, sizeof(sp), "  (%.1fX)", cuda_rate / cpu_rate);
-                cmp += sp;
-            }
-        } else {
-            cmp += "  CUDA N/A";
+        const double now_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - app_start).count();
+        const std::string shown_status = paused.load() ? std::string("PAUSED") : upper(status);
+        if (shown_status != last_status) {
+            std::printf("%s[%7.2fs] %s\n", last_status.empty() ? "" : "\n", now_s, shown_status.c_str());
+            last_status = shown_status;
+            last_print = -1.0;
         }
-        std::snprintf(l2, sizeof(l2), "%s  |  LAYOUTS/S: %s  |  EVALS/S: %s  |  %s  |  %s",
-                      upper(snap ? snap->backend : (want_cuda ? "CUDA" : "CPU-MT")).c_str(),
-                      rate_text(snap ? snap->decodes_per_sec : 0.0).c_str(), rate_text(snap ? snap->evals_per_sec : 0.0).c_str(),
-                      cmp.c_str(), paused.load() ? "PAUSED" : upper(status).c_str());
-        const std::string footer =
-            "LMB: PAINT DEFECT  |  RMB: ERASE  |  1-3: KITS  |  4-9: ESICUP  |  DROP .SVG/.JSON  |  [/]: HEIGHT  |  C: CPU/CUDA  |  SPACE: PAUSE  |  R: RESET  |  E: EXPORT SVG";
+        if (now_s - last_print >= 0.25) {
+            std::string rates = "cpu " + rate_text(cpu_rate) + "/s";
+            if (cuda_backend_available()) {
+                rates += "  cuda " + rate_text(cuda_rate) + "/s";
+                if (cpu_rate > 0.0 && cuda_rate > 0.0) {
+                    char sp[32];
+                    std::snprintf(sp, sizeof(sp), " (%.1fx)", cuda_rate / cpu_rate);
+                    rates += sp;
+                }
+            }
+            std::printf("\r%s  util %5.1f%%  placed %d/%d  length %7.1f  overlaps %d  |  %s  %s layouts/s  %s evals/s  |  %s   ",
+                        prob->name.c_str(), util * 100.0, res.stats.placed_count, total, length, res.stats.overlap_cells,
+                        snap ? snap->backend.c_str() : (want_cuda ? "cuda" : "cpu-mt"),
+                        rate_text(snap ? snap->decodes_per_sec : 0.0).c_str(), rate_text(snap ? snap->evals_per_sec : 0.0).c_str(),
+                        rates.c_str());
+            std::fflush(stdout);
+            last_print = now_s;
+        }
 
-        const int text_w = out_w - 2 * margin;
-        const Layout h1 = fit_text(l1, pref, text_w, 2);
-        const Layout h2 = fit_text(l2, pref, text_w, 2);
-        const Layout ft = fit_text(footer, pref, text_w, 3);
-        const int hs = std::min(h1.scale, h2.scale);
-        const Layout hh1 = fit_text(l1, hs, text_w, 2);
-        const Layout hh2 = fit_text(l2, hs, text_w, 2);
-        const int glyph_h1 = 7 * hs;
-        const int row_h_head = glyph_h1 + static_cast<int>(6 * dpi);
-        const int head_lines = static_cast<int>(hh1.lines.size() + hh2.lines.size());
-        const int top_bar = line_gap + head_lines * row_h_head + line_gap;
-        const int row_h_foot = 7 * ft.scale + static_cast<int>(6 * dpi);
-        const int bot_bar = line_gap + static_cast<int>(ft.lines.size()) * row_h_foot + line_gap;
-
-        const int pad = static_cast<int>(20 * dpi);
-        const int avail_w = out_w - 2 * pad;
-        const int avail_h = std::max(16, out_h - top_bar - bot_bar - 2 * pad);
+        const int pad = static_cast<int>(16 * dpi);
+        const int avail_w = std::max(16, out_w - 2 * pad);
+        const int avail_h = std::max(16, out_h - 2 * pad);
         const float view_s = std::min(static_cast<float>(avail_w) / sw, static_cast<float>(avail_h) / sh);
         SDL_Rect dst;
         dst.w = std::max(1, static_cast<int>(sw * view_s));
         dst.h = std::max(1, static_cast<int>(sh * view_s));
         dst.x = (out_w - dst.w) / 2;
-        dst.y = top_bar + pad + (avail_h - dst.h) / 2;
+        dst.y = (out_h - dst.h) / 2;
 
         ++frame_index;
         const bool scripted = args.scripted_brush;
@@ -812,32 +653,9 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(ren, 14, 16, 20, 255);
         SDL_RenderClear(ren);
 
-        SDL_SetRenderDrawColor(ren, 22, 25, 31, 255);
-        SDL_Rect header_rect{0, 0, out_w, top_bar};
-        SDL_RenderFillRect(ren, &header_rect);
-
-        int ty = line_gap;
-        for (const auto& line : hh1.lines) {
-            draw_text(ren, margin, ty, hs, line, {236, 240, 245, 255});
-            ty += row_h_head;
-        }
-        for (const auto& line : hh2.lines) {
-            draw_text(ren, margin, ty, hs, line, {148, 163, 184, 255});
-            ty += row_h_head;
-        }
-
         SDL_RenderCopy(ren, sheet_tex, nullptr, &dst);
         SDL_SetRenderDrawColor(ren, 96, 108, 124, 255);
         SDL_RenderDrawRect(ren, &dst);
-
-        SDL_SetRenderDrawColor(ren, 22, 25, 31, 255);
-        SDL_Rect footer_rect{0, out_h - bot_bar, out_w, bot_bar};
-        SDL_RenderFillRect(ren, &footer_rect);
-        int fy = out_h - bot_bar + line_gap;
-        for (const auto& line : ft.lines) {
-            draw_text(ren, margin, fy, ft.scale, line, {170, 182, 198, 255});
-            fy += row_h_foot;
-        }
 
         const auto now = std::chrono::steady_clock::now();
         frame_ms.push_back(std::chrono::duration<double, std::milli>(now - last_frame).count());
